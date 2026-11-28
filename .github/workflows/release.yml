@@ -1,0 +1,103 @@
+name: Build & Publish Intelli VS Code Extension Release
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'README.md'
+      - 'ARCHITECTURE.md'
+      - 'BUILDING.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: intelli-vscode-extension
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Intelli VS Code Extension
+        uses: actions/checkout@v6
+        with:
+          path: intelli-vscode-extension
+
+      - name: Checkout Intelli Browser Bridge (Bundled Chrome Extension)
+        uses: actions/checkout@v6
+        with:
+          repository: spidertox/Intelli-browser-extension
+          path: intelli-chrome-extension
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: intelli-vscode-extension/package-lock.json
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: intelli-vscode-extension/bridge/go.mod
+          cache-dependency-path: intelli-vscode-extension/bridge/go.sum
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Verify TypeScript & Go Bridge Tests
+        run: |
+          npm run typecheck
+          (cd bridge && go test ./...)
+
+      - name: Extract Version Info
+        id: version
+        run: |
+          VERSION="$(python3 -c "import json; print(json.load(open('package.json'))['version'])")"
+          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION}-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Build & Package VSIX (All Targets + Universal)
+        env:
+          INTELLI_CHROME_EXTENSION: ${{ github.workspace }}/intelli-chrome-extension
+        run: |
+          npm run package:all
+          npx --yes @vscode/vsce package --out "intelli-vscode-extension-${{ steps.version.outputs.version }}-universal.vsix"
+          mkdir -p release_output
+          mv ./*.vsix release_output/
+          (cd release_output && sha256sum *.vsix > checksums-sha256.txt)
+          ls -lh release_output/
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: intelli-vscode-extension-v${{ steps.version.outputs.version }}
+          path: intelli-vscode-extension/release_output/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Intelli for VS Code v${{ steps.version.outputs.version }}
+          body: |
+            Intelli for VS Code (`spidertox.intelli-vscode-extension`) multi-platform `.vsix` releases (with Go bridge & bundled `Intelli Browser Bridge` Chrome extension).
+
+            - Version: v${{ steps.version.outputs.version }}
+            - Built from commit: ${{ github.sha }}
+            - Per-platform VSIX: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `win32-x64`
+            - Universal VSIX: `intelli-vscode-extension-${{ steps.version.outputs.version }}-universal.vsix`
+            - Checksums attached in `checksums-sha256.txt`
+          files: intelli-vscode-extension/release_output/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

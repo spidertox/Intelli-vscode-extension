@@ -85,6 +85,8 @@ function describeItem(it: SettingItem): string {
       return `presets ${it.id}: ${it.tiles.map((t) => `${t.name}${t.added ? ' (added)' : ''}`).join(', ')}`;
     case 'modelGroups':
       return `modelGroups ${it.id}: ${it.groups.map((g) => `${g.name}${g.on ? '' : ' (off)'} ${g.models.filter((m) => m.on).length}/${g.models.length}`).join(', ')}`;
+    case 'cli':
+      return `cli ${it.id}: ${it.label} [${it.state}]${it.version ? ` v${it.version}` : ''}${it.actions.length ? ` (${it.actions.map((a) => a.label).join(', ')})` : ''}`;
   }
 }
 
